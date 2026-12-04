@@ -1,13 +1,27 @@
+
 import os
 import random
 import string
-import yagmail
+import smtplib
+import ssl
+
+from pathlib import Path
+from html import escape
+from email.message import EmailMessage
+from dotenv import load_dotenv
+
 from app import api
 from werkzeug.utils import secure_filename
 from database import db
 from models.personaModel import Persona
 from models.usuarioModel import Usuario
 from controllers.storageController import StorageController
+
+
+# Cargar las variables del .env ubicado en la carpeta principal
+rutaEnv = Path(__file__).resolve().parent.parent / ".env"
+load_dotenv(dotenv_path=rutaEnv)
+
 
 class UsuarioController:
 
@@ -19,68 +33,114 @@ class UsuarioController:
     @staticmethod
     def enviarCredencialesAlCorreo(destinatario, username, password):
         try:
-            userCorreo = os.getenv('USERNAME_CORREO')
-            passwordCorreo = os.getenv('PASSWORD_CORREO')
-            
+            userCorreo = os.getenv('USERNAME_CORREO', '').strip()
+            passwordCorreo = os.getenv('PASSWORD_CORREO', '').strip().replace(" ", "")
+
             if not userCorreo or not passwordCorreo:
                 print("Advertencia: Credenciales de correo no configuradas en .env")
                 return False
 
-            email = yagmail.SMTP(user=userCorreo, password=passwordCorreo)
-            asunto = "Credenciales de Acceso - Sistema"
-            
-            mensaje=f"Hola,<br><br>Se ha registrado exitosamente en el sistema.<br>\
-            Para ingresar al sistema tenga en cuenta las siguientes credenciales de acceso: <br> \
-            <br><b>Usuario:</b> {username}\
-            <br><b>Contraseña temporal:</b> {password}\
-            <br><br>Por favor, ingresa a la plataforma y cambia tu contraseña."
-            
-            email.send(to=destinatario, subject=asunto, contents=mensaje)
+            # Crear el correo
+            email = EmailMessage()
+            email["From"] = userCorreo
+            email["To"] = destinatario
+            email["Subject"] = "Credenciales de Acceso - Sistema"
+
+            mensajeTexto = f"""
+Hola,
+
+Se ha registrado exitosamente en el sistema.
+
+Para ingresar al sistema tenga en cuenta las siguientes credenciales:
+
+Usuario: {username}
+Contraseña temporal: {password}
+
+Por favor, ingresa a la plataforma y cambia tu contraseña.
+"""
+
+            # Versión HTML del mensaje
+            usernameHTML = escape(str(username))
+            passwordHTML = escape(str(password))
+
+            mensajeHTML = f"""
+            <html>
+                <body>
+                    <p>Hola,</p>
+
+                    <p>Se ha registrado exitosamente en el sistema.</p>
+
+                    <p>Para ingresar al sistema tenga en cuenta las siguientes credenciales:</p>
+
+                    <p><b>Usuario:</b> {usernameHTML}</p>
+                    <p><b>Contraseña temporal:</b> {passwordHTML}</p>
+
+                    <p>Por favor, ingresa a la plataforma y cambia tu contraseña.</p>
+                </body>
+            </html>
+            """
+
+            email.set_content(mensajeTexto)
+            email.add_alternative(mensajeHTML, subtype="html")
+
+            # Conectar con Gmail mediante STARTTLS
+            contexto = ssl.create_default_context()
+
+            with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as servidor:
+
+                servidor.ehlo()
+                servidor.starttls(context=contexto)
+                servidor.ehlo()
+
+                servidor.login(userCorreo, passwordCorreo)
+
+                servidor.send_message(email)
+
+            print("Correo enviado correctamente")
             return True
+
         except Exception as e:
-            print(f"Error al enviar correo con yagmail: {str(e)}")
+            print(f"Error al enviar correo: {str(e)}")
             return False
 
     @staticmethod
     def registrarUsuario(data, fileFoto=None):
+
         identificacion = data.get('identificacion')
         nombres = data.get('nombres')
         apellidos = data.get('apellidos')
         correo = data.get('correo')
         username = data.get('username')
         tipo = data.get('tipo')
-       
 
-        if not all([identificacion, nombres, apellidos, correo, username,tipo]):
+        if not all([identificacion, nombres, apellidos, correo, username, tipo]):
             return {"error": "Faltan campos obligatorios para el registro"}, 400
 
         # Validar duplicados
         if Persona.query.filter_by(identificacion=identificacion).first():
             return {"error": "La identificación ya se encuentra registrada"}, 400
-        #Hacer lo mismo para el correo y el username
+
+        # Validar correo
         if Persona.query.filter_by(correo=correo).first():
             return {"error": "El correo electrónico ya se encuentra registrado"}, 400
+
+        # Validar username
         if Usuario.query.filter_by(username=username).first():
             return {"error": "El nombre de usuario (username) ya existe"}, 400
 
-        
-        # Procesar foto opcional            
+        # Procesar foto opcional
         rutaFoto = None
-        
+
         if fileFoto and fileFoto.filename:
             try:
-                rutaFoto = StorageController.subirFotoUsuario(fileFoto, identificacion)
+                rutaFoto = StorageController.subirFotoUsuario(
+                    fileFoto, identificacion
+                )
             except Exception as e:
-                return {"error": f"Error al subir la foto a Supabase Storage: {str(e)}"}, 500
-        """
-        if fileFoto:
-            filename = secure_filename(f"{identificacion}_{fileFoto.filename}")
-            carpetaUpload = api.config['UPLOAD_FOLDER']
-            rutaFoto = os.path.join(carpetaUpload, filename)
-            fileFoto.save(rutaFoto)
-            rutaFoto = f"http://{os.getenv('HOSTNAME')}:{os.getenv('APP_PORT')}/static/fotos/{filename}"
-        """
-        
+                return {
+                    "error": f"Error al subir la foto a Supabase Storage: {str(e)}"
+                }, 500
+
         try:
             nuevaPersona = Persona(
                 identificacion=identificacion,
@@ -89,6 +149,7 @@ class UsuarioController:
                 correo=correo,
                 foto=rutaFoto
             )
+
             db.session.add(nuevaPersona)
             db.session.flush()
 
@@ -98,34 +159,52 @@ class UsuarioController:
                 idPersona=nuevaPersona.idPersona,
                 username=username,
                 tipo=tipo,
-                estado='Activo'              
+                estado='Activo'
             )
+
             nuevoUsuario.setPassword(passwordTemporal)
+
             db.session.add(nuevoUsuario)
             db.session.commit()
 
             # Enviar credenciales al correo electrónico
-            UsuarioController.enviarCredencialesAlCorreo(correo, username, passwordTemporal)
+            correoEnviado = UsuarioController.enviarCredencialesAlCorreo(
+                correo, username, passwordTemporal
+            )
+
+            if correoEnviado:
+                mensajeRespuesta = (
+                    "Usuario registrado exitosamente y credenciales enviadas por correo."
+                )
+            else:
+                mensajeRespuesta = (
+                    "Usuario registrado exitosamente, pero no se pudo enviar el correo."
+                )
+
+            # Evitar devolver el hash de la contraseña en la respuesta
+            usuarioRespuesta = nuevoUsuario.toDict()
+            usuarioRespuesta.pop("password", None)
 
             return {
-                "mensaje": "Usuario registrado exitosamente y credenciales enviadas por correo.",
-                "usuario": nuevoUsuario.toDict()
+                "mensaje": mensajeRespuesta,
+                "usuario": usuarioRespuesta
             }, 201
 
         except Exception as e:
             db.session.rollback()
-            return {"error": f"Error interno al registrar usuario: {str(e)}"}, 500
-        
-        
+            return {
+                "error": f"Error interno al registrar usuario: {str(e)}"
+            }, 500
+
     @staticmethod
     def validarCredenciales(username, password):
+
         usuario = Usuario.query.filter_by(username=username).first()
+
         if not usuario or not usuario.verificarPassword(password):
             return {"error": "Credenciales inválidas"}, 401
-        
+
         if usuario.estado != 'Activo':
             return {"error": "El usuario se encuentra inactivo"}, 403
 
         return usuario
-
-   
