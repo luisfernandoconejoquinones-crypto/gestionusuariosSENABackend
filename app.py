@@ -11,7 +11,6 @@ import os
 from models import personaModel, usuarioModel
 
 
-# Ubicar y cargar el archivo .env
 rutaEnv = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=rutaEnv)
 
@@ -21,7 +20,6 @@ api = Flask(__name__)
 api.config['UPLOAD_FOLDER'] = './static/fotos/'
 
 
-# Configuración CORS
 CORS(
     api,
     resources={
@@ -37,7 +35,6 @@ CORS(
 )
 
 
-# Variables de conexión PostgreSQL
 DB_USER = os.getenv("DB_USER")
 DB_NAME = os.getenv("DB_NAME")
 DB_PORT = os.getenv("DB_PORT")
@@ -45,8 +42,6 @@ DB_PASSWORD = os.getenv("DB_PASSWORD")
 DB_HOST = os.getenv("DB_HOST")
 
 
-# Construir conexión de PostgreSQL
-# URL.create permite manejar correctamente contraseñas con caracteres especiales
 conexionBD = URL.create(
     drivername="postgresql+psycopg2",
     username=DB_USER,
@@ -61,18 +56,16 @@ api.config['SQLALCHEMY_DATABASE_URI'] = conexionBD
 api.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 
-# Evitar reutilizar conexiones cerradas
+
 api.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
     'pool_pre_ping': True,
     'pool_recycle': 300
 }
 
 
-# Inicializar SQLAlchemy
 db.init_app(api)
 
 
-# Inicializar JWT
 api.config['JWT_SECRET_KEY'] = os.getenv(
     'JWT_SECRET_KEY',
     'clave-secreta-jwt-extended-key'
@@ -81,8 +74,9 @@ api.config['JWT_SECRET_KEY'] = os.getenv(
 jwt = JWTManager(api)
 
 
-# Importar rutas
-from routers.usuarioRouter import *
+
+from routers.usuarioRouter import *;
+from routers.recuperarRouter import *
 
 
 if __name__ == '__main__':
